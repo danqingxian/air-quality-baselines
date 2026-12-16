@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.Rhistory
+.RData
+.Rproj.user/
+.env
+*.log
+*.csv
+*.xlsx
+*.zip
+*.bat
+*.cmd
+tmp/

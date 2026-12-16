@@ -1,0 +1,10 @@
+base_data_dir: "../data"
+base_result_dir: "../result"
+output_directories:
+  Matched_Data: "Matched_Data"
+  WeatherRemove_Data: "WeatherRemove_Data"
+  Converted_Data: "Convert_Data"
+  Province_Baseline_Data: "Province_Baseline_Data"
+  Province_Baseline_Data_With_WeatherRemove: "Province_Baseline_Data_With_WeatherRemove"
+original_baseline: "原始基线_年均值_1587站.csv"
+daily_cache: "RF省日缓存.json"

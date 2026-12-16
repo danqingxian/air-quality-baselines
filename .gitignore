@@ -1,0 +1,54 @@
+# Keep local research inputs and outputs outside version control.
+/*/data/*
+!/*/data/.gitkeep
+/*/result/*
+!/*/result/.gitkeep
+
+# Python, R and local tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.Rhistory
+.RData
+.Rproj.user/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local configuration and credentials
+.env
+.env.*
+.cdsapirc
+*.pem
+*.key
+*.p12
+*.pfx
+*credential*
+*secret*
+*token*
+
+# Exports, logs, archives and generated binaries
+*.log
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.parquet
+*.npy
+*.npz
+*.rds
+*.joblib
+*.pkl
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz
+*.exe
+*.dll
+*.so
+*.bat
+*.cmd
+*.lnk
