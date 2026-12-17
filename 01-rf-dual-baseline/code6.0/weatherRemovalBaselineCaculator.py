@@ -1,74 +1,39 @@
-"""对每个空间单元的逐日浓度独立计算基线及其相对变化。"""
+"""6.0 去气象基线及两种基线的相对变化。"""
 import math
-from statistics import fmean, pstdev
 
+import numpy as np
+from scipy.stats import linregress
+
+from baselineCaculator import choose, peak, trim
 from dataConvert import finite
 
 
-MIN_GOOD_FITS = 10
-
-
-def cumulative_r2(values):
-    """复现 weatherRemovalBaselineCaculator 的 2…N-1 累积回归与修尾规则。"""
+def cumulative_r2(ordered):
+    """去气象基线从前 2 个拟合到前 N−1 个，累计 5 个达标点才修尾。"""
     scores = []
-    sy = syy = sxy = 0.0
-    for n, y in enumerate(values[:-1], 1):
-        y -= values[0]
-        sy += y
-        syy += y * y
-        sxy += n * y
-        if n < 2:
-            continue
-        xx = n * (n*n - 1) / 12
-        yy = syy - sy*sy / n
-        xy = sxy - (n+1)*sy / 2
-        scores.append(min(1., xy*xy / (xx*yy)) if yy > 0 else 0.)
-    if sum(r >= .95 for r in scores) >= MIN_GOOD_FITS:
-        while scores and scores[-1] < .95:
-            scores.pop()
-    return scores
-
-
-def ks(left, right):
-    """两段已经按浓度升序切分。仅交界浓度并列时 K-S 距离可能小于 1。"""
-    if left[-1] < right[0]:
-        return 1.
-    return max(1 - left.count(left[-1])/len(left), 1 - right.count(right[0])/len(right))
-
-
-def peak(scores):
-    """只在候选区间内定位最大值，避免同分时选回已排除的前段。"""
-    return max(range(len(scores) // 6, len(scores)), key=scores.__getitem__)
+    for n in range(2, len(ordered)):
+        scores.append(linregress(np.arange(n), ordered[:n]).rvalue ** 2)
+    return trim(scores, 5)
 
 
 def baseline(values):
-    """沿用 6.0 的拐点前均值、短段回退和平局规则，两条日序列独立计算。"""
-    values = [finite(x) for x in values]
-    if len(values) < 30:
-        raise ValueError("有效浓度不足 30 天")
-    mean, sd = fmean(values), pstdev(values)
-    ordered = sorted(x for x in values if mean-3*sd <= x <= mean+3*sd)
-    if len(ordered) < 30 or ordered[0] == ordered[-1]:
-        raise ValueError("去极值后有效日不足或浓度恒定，无法识别拐点")
+    daily = np.asarray(list(values), dtype=float)
+    daily = daily[~np.isnan(daily)]
+    if len(daily) < 10:
+        raise ValueError("去气象浓度不足 10 天")
+    mean, sd = daily.mean(), daily.std(ddof=0)
+    ordered = np.sort(daily[(daily >= mean - 3 * sd) & (daily <= mean + 3 * sd)])
+    if len(ordered) < 30:
+        raise ValueError("去气象浓度去极值后不足 30 天")
     scores = cumulative_r2(ordered)
     first = peak(scores)
     second = first
-    latter = cumulative_r2(ordered[first+1:len(scores)])
+    latter = cumulative_r2(ordered[first + 1:len(scores)])
     if len(latter) >= 5:
         j = peak(latter)
-        if len(latter)//6 + 2 < j < len(latter) - 3:
+        if len(latter) // 6 + 2 < j < len(latter) - 3:
             second = first + 1 + j
-    a, b, c = ordered[:first+1], ordered[first+1:second+1], ordered[second+1:]
-    label, index = "单拐点", first
-    if second != first:
-        label = "第一（短段）"
-        if min(len(a), len(b), len(c)) >= 10:
-            d1, d2 = ks(a, b), ks(b, c)
-            if d1 < d2:
-                label = "第一"
-            else:
-                label, index = ("第二（平局）" if d1 == d2 else "第二"), second
-    return fmean(ordered[:index+1]), index+1, label
+    return choose(ordered, first, second)
 
 
 def percentages(raw, norm):

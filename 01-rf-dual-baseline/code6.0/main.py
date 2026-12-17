@@ -8,8 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from dataConvert import city_days, digest, save
-from init import DATA, HERE, POLLUTANTS, RESULT, YEARS, daily_source, selected_pollutants
-from spatialBaseline import ANNUAL, DAILY, LABELS, aggregate, load_geography, regions, summarize
+from init import DATA, HERE, LEVELS, POLLUTANTS, RESULT, WEIGHTS, YEARS, daily_source, selections
+from spatialBaseline import (ANNUAL, DAILY, LABELS, WEIGHT_LABELS, aggregate,
+                             load_geography, regions, summarize)
 from weatherRemove import fit
 
 STATIONS = DATA / "StationList" / "StationList.csv"
@@ -49,26 +50,36 @@ def process_province(task):
     return {(p, c): series for c, series in cities.items()}, audit
 
 
-def summarize_year(stage, areas, annual, year, pol, by_city):
-    for level, units in areas.items():
-        records = []
-        for prov, name, members in units:
+def summarize_unit(args):
+    return summarize(*args)
+
+
+def summarize_year(stage, areas, annual, year, pol, by_city, weights, pool):
+    for level in annual:
+        records, tasks = [], []
+        for prov, name, members in areas[level]:
             missing = [f"{p}/{c}" for p, c in members if (p, c) not in by_city]
-            series = aggregate(by_city[m] for m in members if m in by_city)
-            annual[level].append(summarize(year, pol, level, prov, name, series, members, missing))
-            records.extend((prov, name, *day) for day in series)
+            cities = [by_city[m] for m in members if m in by_city]
+            # 单个城市只有城内站均值，省级和城市群按所选权重分别汇总。
+            for weight in weights[level]:
+                series = aggregate(cities, weight)
+                tasks.append((year, pol, level, prov, name, weight, series, members, missing))
+                records.extend((prov, name, WEIGHT_LABELS[weight], *day) for day in series)
+        annual[level].extend(pool.map(summarize_unit, tasks))
         save(stage / level / "daily" / f"{year}_{pol}.csv", DAILY, records)
 
 
 def run():
-    pollutants = selected_pollutants()
+    pollutants, levels, weights = selections()
+    by_level = {level: ("station",) if level == "city" else weights for level in levels}
     stations, groups = load_geography(STATIONS, ALIASES, GROUPS)
     areas = regions(stations, groups)
     out = RESULT / "dual_baselines"
-    if tuple(pollutants) != POLLUTANTS:
-        out = RESULT / "runs" / "-".join(pollutants)
+    if (pollutants, levels, weights) != (POLLUTANTS, LEVELS, WEIGHTS):
+        subset = "_".join("-".join(items) for items in (pollutants, levels, weights))
+        out = RESULT / "runs" / subset
     out.mkdir(parents=True, exist_ok=True)
-    annual = {level: [] for level in LABELS}
+    annual = {level: [] for level in levels}
     audit = []
     with TemporaryDirectory(dir=out) as tmp:
         stage = Path(tmp)
@@ -83,13 +94,14 @@ def run():
                     for cities, record in pool.map(process_province, tasks):
                         by_city.update(cities)
                         audit.append(record)
-                    summarize_year(stage, areas, annual, year, pol, by_city)
+                    summarize_year(stage, areas, annual, year, pol, by_city, by_level, pool)
         save(stage / "audit.csv", AUDIT, audit)
         info = {
             "年份": list(YEARS), "污染物": pollutants,
             "入选站": "all_valid，拟合有效日数至少100天",
-            "日均权重": "城内各站等权，省级及区域各城市等权",
-            "修尾": "累计至少10个R²达到0.95后才修尾",
+            "空间尺度": levels, "实际权重": by_level,
+            "原始基线": "6.0 原始基线，保留有效首日，拟合至 N，10 点修尾，第二拐点偏移 +2",
+            "去气象基线": "6.0 去气象基线，拟合至 N−1，5 点修尾，第二拐点偏移 +1",
             "区域来源": "生态环境部2026年10月全国城市空气质量报告，说明1",
             "区域城市数": {name: len(members) for name, members in groups.items()},
             "名单SHA256": {p.name: digest(p) for p in (STATIONS, ALIASES, GROUPS)},
@@ -112,7 +124,7 @@ def run():
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description="按 config.yaml 中的污染物运行 2020—2025 年双基线").parse_args()
+    argparse.ArgumentParser(description="按 config.yaml 的污染物、尺度和权重运行 2020—2025 年双基线").parse_args()
     try:
         run()
     except (ValueError, KeyError, OSError, RuntimeError) as exc:

@@ -2,14 +2,18 @@
 import json
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+import baselineCaculator as raw
+import weatherRemovalBaselineCaculator as normalized
 from dataConvert import city_days, rows, save
+from init import selections
 from main import GROUPS, summarize_year
 from spatialBaseline import ANNUAL, aggregate, load_geography, regions, summarize
-from weatherRemovalBaselineCaculator import cumulative_r2, peak
 from weatherRemove import fit
 
 
@@ -63,15 +67,26 @@ class SpatialTests(unittest.TestCase):
         save(self.root / "model_statistics.csv", ["Station_Code", "n_obs", "oob_n_trees"], stats)
         return sites, src
 
-    def test_all_valid_and_equal_city_weight(self):
+    def test_selections(self):
+        path = self.root / "config.yaml"
+        path.write_text("pollutants: [PM2.5]\nlevels: [cluster]\nweights: [station]\n")
+        self.assertEqual(selections(path), (("PM25",), ("cluster",), ("station",)))
+        path.write_text("pollutants: [O3]\nlevels: [province]\nweights: []\n")
+        with self.assertRaises(ValueError):
+            selections(path)
+
+    def test_all_valid_and_weights(self):
         sites, src = self.prepare()
         cities, audit = city_days(2024, "甲", "O3", sites, src, self.root)
         self.assertEqual(audit[3:7], [4, 3, 302, 2])
         self.assertEqual(len(cities["小城"]), 100)
         self.assertNotIn("缺测站", cities)
-        series = aggregate(cities.values())
+        series = aggregate(cities.values(), "city")
         self.assertEqual(series[0], (day(0), 3, 2, 37.5, 18.75))
         self.assertEqual(series[-1], (day(100), 2, 1, 115, 107.5))
+        stations = aggregate(cities.values(), "station")
+        self.assertEqual(stations[0], (day(0), 3, 2, 30, 15))
+        self.assertEqual(stations[-1], series[-1])
 
     def test_unfinished_or_altered_outputs(self):
         sites, src = self.prepare()
@@ -90,27 +105,56 @@ class SpatialTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "观测值"):
             city_days(2024, "甲", "O3", sites, src, self.root)
 
-    def test_one_row_per_unit(self):
+    def test_one_row_per_unit_and_weight(self):
         sites, src = self.prepare()
         cities, _ = city_days(2024, "甲", "O3", sites, src, self.root)
         members = [("甲", "大城"), ("甲", "小城")]
         areas = regions({"甲": sites}, {"东": members})
         annual = {k: [] for k in areas}
-        summarize_year(self.root, areas, annual, 2024, "O3", {("甲", k): v for k, v in cities.items()})
-        self.assertEqual([len(annual[k]) for k in ("city", "province", "cluster")], [3, 1, 1])
+        weights = {"city": ("station",), "province": ("station", "city"), "cluster": ("station", "city")}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            summarize_year(self.root, areas, annual, 2024, "O3",
+                           {("甲", k): v for k, v in cities.items()}, weights, pool)
+        self.assertEqual([len(annual[k]) for k in ("city", "province", "cluster")], [3, 2, 2])
+        for level in ("province", "cluster"):
+            daily = list(rows(self.root / level / "daily" / "2024_O3.csv"))
+            self.assertEqual({r["权重"]: float(r["观测浓度"]) for r in daily if r["日期"] == day(0)},
+                             {"监测站等权": 30, "城市等权": 37.5})
         row = dict(zip(ANNUAL, annual["province"][0]))
         self.assertIn("甲/缺测站", row["全年未入选城市"])
         self.assertAlmostEqual(row["去气象基线占比_pct"] + row["归一化相对变化_pct"], 100)
 
-    def test_trim_and_peak(self):
-        # 只有 5 个达标点时保留末尾，达到 10 个后才执行修尾。
-        tail = [100 + i**3 for i in range(31)]
-        self.assertEqual(len(cumulative_r2(list(range(1, 7)) + tail)), 35)
-        self.assertEqual(len(cumulative_r2(list(range(1, 12)) + tail)), 10)
-        self.assertEqual(peak([1, 0, 0, 1, 0, 0]), 3)
+    def test_january_first(self):
+        # 仅有 10 天，漏掉第一天会导致原始基线无法计算。
+        with patch.object(raw, "cumulative_r2", wraps=raw.cumulative_r2) as fitted:
+            raw.baseline([6, 1, 2, 3, 4, 5, 7, 8, 9, 10])
+            self.assertEqual(fitted.call_args_list[0].args[0], list(range(1, 11)))
+        # 首日同样受 3σ 筛查，异常时不能误删第二天。
+        with patch.object(raw, "cumulative_r2", wraps=raw.cumulative_r2) as fitted:
+            raw.baseline([1000, *range(1, 31)])
+            self.assertEqual(fitted.call_args_list[0].args[0], list(range(1, 31)))
+
+    def test_two_regression_ranges_and_trim_rules(self):
+        self.assertEqual(len(raw.cumulative_r2(list(range(31)))), 30)
+        self.assertEqual(len(normalized.cumulative_r2(list(range(31)))), 29)
+        data = [1, 2, 3, 4, 5, 6, 1000, 1001]
+        self.assertEqual(len(raw.cumulative_r2(data)), 7)
+        self.assertEqual(len(normalized.cumulative_r2(data)), 5)
+        self.assertEqual(len(raw.cumulative_r2([*range(11), 1000, 1001])), 10)
+        self.assertEqual(raw.peak([1, 0, 0, 1, 0, 0]), 0)
+
+    def test_second_breakpoint_offsets(self):
+        scores = [0.97] * 90
+        scores[20] = 1
+        latter = [0.97] * 60
+        latter[16] = 1
+        for module, n in [(raw, 39), (normalized, 38)]:
+            with patch.object(module, "cumulative_r2", side_effect=[scores, latter]):
+                mean, count, label = module.baseline(range(1, 101))
+                self.assertEqual((mean, count, label), ((n + 1) / 2, n, "第二（平局）"))
 
     def test_no_station_is_not_zero(self):
-        row = dict(zip(ANNUAL, summarize(2024, "CO", "city", "甲", "小城", [],
+        row = dict(zip(ANNUAL, summarize(2024, "CO", "city", "甲", "小城", "station", [],
                                          [("甲", "小城")], ["甲/小城"])))
         self.assertEqual((row["单位"], row["原始基线"], row["去气象基线"]), ("mg/m³", "", ""))
 

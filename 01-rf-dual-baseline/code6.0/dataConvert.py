@@ -5,7 +5,6 @@ import math
 from collections import defaultdict
 from datetime import date, timedelta
 from hashlib import sha256
-from statistics import fmean
 
 
 def rows(path):
@@ -88,7 +87,8 @@ def city_days(year, province, pol, sites, src, folder):
         raise ValueError(f"逐站结果缺行 {key}")
     cities = {}
     for city, series in values.items():
-        cities[city] = {d: (len(pairs), fmean(x for x, _ in pairs), fmean(y for _, y in pairs))
+        # 保留城市每日站数和浓度和，汇总时按站数或按城市数分别求均值。
+        cities[city] = {d: (len(pairs), math.fsum(x for x, _ in pairs), math.fsum(y for _, y in pairs))
                         for d, pairs in series.items()}
     audit = [year, province, pol, len(days), len(counts), sum(counts.values()), len(cities), *hashes]
     return cities, audit

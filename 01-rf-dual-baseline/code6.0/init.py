@@ -8,17 +8,28 @@ DATA = HERE.parent / "data"
 RESULT = HERE.parent / "result"
 YEARS = range(2020, 2026)
 POLLUTANTS = ("O3", "PM25", "PM10", "SO2", "NO2", "CO")
+LEVELS = ("city", "province", "cluster")
+WEIGHTS = ("station", "city")
 
 
-def selected_pollutants():
-    with (HERE / "config.yaml").open(encoding="utf-8") as f:
-        selected = yaml.safe_load(f)["pollutants"]
-    if isinstance(selected, str):
-        selected = [selected]
-    names = {str(p).strip().upper().replace("PM2.5", "PM25") for p in selected}
-    if not names or names.difference(POLLUTANTS):
-        raise ValueError(f"污染物请选择 {', '.join(POLLUTANTS)}")
-    return [name for name in POLLUTANTS if name in names]
+def selections(path=HERE / "config.yaml"):
+    with path.open(encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+
+    def select(key, allowed):
+        items = config.get(key) if isinstance(config, dict) else None
+        if isinstance(items, str):
+            items = [items]
+        if not isinstance(items, list) or not items:
+            raise ValueError(f"{key} 不能为空")
+        names = {str(v).strip() for v in items}
+        if key == "pollutants":
+            names = {v.upper().replace("PM2.5", "PM25") for v in names}
+        if names.difference(allowed):
+            raise ValueError(f"{key} 请选择 {', '.join(allowed)}")
+        return tuple(name for name in allowed if name in names)
+
+    return select("pollutants", POLLUTANTS), select("levels", LEVELS), select("weights", WEIGHTS)
 
 
 def daily_source(year, variable):
