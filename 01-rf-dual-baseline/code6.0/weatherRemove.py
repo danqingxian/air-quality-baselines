@@ -15,16 +15,16 @@ def fit(matched, target, pol):
     target.mkdir(parents=True, exist_ok=True)
     script = HERE / "weather_analysis.R"
     mark = target / "completed.json"
-    signature = [digest(matched), digest(script), pol, 2]
     prediction = target / "analysis_results.csv"
     statistics = target / "model_statistics.csv"
-    if mark.is_file() and prediction.is_file() and statistics.is_file():
-        if json.loads(mark.read_text(encoding="utf-8")) == signature + [digest(prediction), digest(statistics)]:
-            print("  已完成，继续下一组。", flush=True)
-            return
-        raise ValueError(f"{target} 输入或旧结果已变化，请在 config.yaml 中指定新的 WeatherRemove_Data 目录")
+    pending = target / "training.pending"
+    if pending.exists():
+        raise ValueError(f"检测到上次训练中断，请检查 {target} 中的训练日志")
+    if prediction.is_file() and statistics.is_file():
+        return  # 汇总前由 city_days 核验配对表、有效日和每个站日的观测。
     if mark.exists() or prediction.exists() or statistics.exists():
-        raise ValueError(f"{target} 已有归档或不完整输出，重训请在 config.yaml 中指定新的 WeatherRemove_Data 目录")
+        raise ValueError(f"{target} 逐站输出不完整，请先核对该目录")
+    signature = [digest(matched), digest(script), pol, 2]
     r = shutil.which("Rscript")
     if not r:
         raise RuntimeError("重训需要 Rscript 和 R 包。未找到 Rscript，请查看 README.md。")
@@ -34,7 +34,6 @@ def fit(matched, target, pol):
             if env.get(lang) == "C.UTF-8":
                 env.pop(lang)
     log = target / "training.log"
-    pending = target / "training.pending"
     pending.touch()
     with log.open("wb") as stream:
         status = subprocess.run([r, "--vanilla", str(script), str(matched), str(prediction),

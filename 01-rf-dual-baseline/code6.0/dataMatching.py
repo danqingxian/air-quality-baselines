@@ -480,30 +480,3 @@ def process_data(
         print(f"最终结果已保存到 {output_path}")
     # 返回省份名列表
     return list(province_groups.groups.keys())
-
-
-# ---------------------------
-# 主程序入口
-# ---------------------------
-if __name__ == "__main__":
-    # 文件路径配置（根据需要修改）
-    station_data_path = "../data/StationList/StationList.csv"
-    data_prs_path = "../data/MeteorologicalData/2018/PRS/2018PRS.csv"
-    data_rhu_path = "../data/MeteorologicalData/2018/RHU/2018RHU.csv"
-    data_tem_path = "../data/MeteorologicalData/2018/TEM/2018TEM.csv"
-    data_win_path = "../data/MeteorologicalData/2018/WIN/2018WIN.csv"
-    value_path = "../data/MeteorologicalData/2018/PM25/2018年PM25每日平均.csv"  # O3 数据文件路径
-
-    output_dir = "../data/"
-
-    # 调用数据处理流程，value_name 参数例如传入 'o3'
-    process_data(
-        station_data_path,
-        data_prs_path,
-        data_rhu_path,
-        data_tem_path,
-        data_win_path,
-        value_path=value_path,
-        value_name="PM25",
-        output_dir=output_dir,
-    )

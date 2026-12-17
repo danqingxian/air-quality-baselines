@@ -14,6 +14,3 @@ __pycache__/
 tmp/
 !city_aliases.csv
 !city_groups.csv
-!policy_groups.csv
-!monitoring_groups.csv
-!historic_groups.csv

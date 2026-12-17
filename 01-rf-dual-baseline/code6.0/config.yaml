@@ -1,20 +1,2 @@
-base_data_dir: "../data"
-base_result_dir: "../result"
-output_directories:
-  Matched_Data: "Matched_Data"
-  WeatherRemove_Data: "WeatherRemove_Data"
-  Converted_Data: "Convert_Data"
-  Province_Baseline_Data: "Province_Baseline_Data"
-  Province_Baseline_Data_With_WeatherRemove: "Province_Baseline_Data_With_WeatherRemove"
-original_baseline: "原始基线_年均值_1587站.csv"
-daily_cache: "RF省日缓存.json"
-
-# 直接运行 python main.py 时的默认值。命令行同名参数可覆盖这些选项。
-analysis:
-  pollutants: [O3, PM25, PM10, SO2, NO2, CO]
-  levels: [city, province, cluster]
-  weights: [station, city]
-  aliases: city_aliases.csv
-  groups: [policy_groups.csv, monitoring_groups.csv, historic_groups.csv]
-  station_rules: [max_days, all_valid]
-  trim_points: [5, 10]
+# 一次运行计算所列污染物的城市、省级及区域双基线。
+pollutants: [O3, PM25, PM10, SO2, NO2, CO]

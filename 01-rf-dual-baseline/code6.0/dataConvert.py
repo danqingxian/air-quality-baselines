@@ -1,14 +1,11 @@
-"""读取配对数据与逐站 RF 结果，核对站点和日期后汇总省级日序列。"""
+"""核对逐站 RF 文件，将观测和去气象浓度汇总成配对城市日值。"""
 import csv
+import json
 import math
 from collections import defaultdict
+from datetime import date, timedelta
 from hashlib import sha256
 from statistics import fmean
-
-YEARS = list(range(2020, 2026))
-LEGACY_POLLUTANTS = ("O3", "PM25")
-POLLUTANTS = LEGACY_POLLUTANTS + ("PM10", "SO2", "NO2", "CO")
-STATION_RULES = ("max_days", "all_valid")
 
 
 def rows(path):
@@ -23,76 +20,8 @@ def finite(x):
     return value
 
 
-def raw_table(path):
-    raw = {}
-    for r in rows(path):
-        key = int(r["年份"]), r["省份"], r["污染物"]
-        if key in raw:
-            raise ValueError(f"原始基线重复 {key}")
-        raw[key] = finite(r["原始基线"])
-    provinces = {p for _, p, _ in raw}
-    if len(provinces) != 31 or set(raw) != {(y, p, q) for y in YEARS for p in provinces for q in LEGACY_POLLUTANTS}:
-        raise ValueError("原始表须覆盖 31 省 × 6 年 × 2 种污染物，请核实年份、省名与污染物")
-    return raw
-
-
-def read_stations(matched, folder, key, on_record=None, station_rule="max_days"):
-    """先核验所有拟合站，再按规则筛选。两条序列只使用当天有配对值的站。"""
-    if station_rule not in STATION_RULES:
-        raise ValueError(f"未知筛站规则 {station_rule}")
-    year, province, pol = key
-    days = defaultdict(dict)
-    with matched.open(encoding="utf-8-sig", newline="") as f:
-        reader = csv.reader(f)
-        cols = next(reader)
-        st, dt, pr, po, val, wind = map(cols.index, ["Station_Code", "Date", "Province", "v1", pol, "Mean_Wind_Speed"])
-        for line in reader:
-            code, day = line[st], line[dt]
-            if line[pr] != province or line[po] != pol or not day.startswith(f"{year}-") or day in days[code]:
-                raise ValueError(f"配对表分组或重复站日异常 {key} {code} {day}")
-            days[code][day] = None if line[wind] in ("", "NA") or line[val] in ("", "NA") else finite(line[val])
-    eligible = {s: {d for d, x in ds.items() if x is not None} for s, ds in days.items()}
-    eligible = {s: ds for s, ds in eligible.items() if len(ds) >= 100}
-    stats = list(rows(folder / "model_statistics.csv"))
-    counts = {r["Station_Code"]: int(r["n_obs"]) for r in stats}
-    if not counts or len(counts) != len(stats) or counts != {s: len(ds) for s, ds in eligible.items()}:
-        raise ValueError(f"RF 拟合站点、有效天数和配对表不一致 {key}")
-    if any(int(r["oob_n_trees"]) != 300 for r in stats):
-        raise ValueError(f"非 300 棵树 RF 结果 {key}")
-    max_days = max(counts.values())
-    keep = {s for s, n in counts.items() if station_rule == "all_valid" or n == max_days}
-    by_date = defaultdict(list)
-    all_date = defaultdict(list)
-    with (folder / "analysis_results.csv").open(encoding="utf-8-sig", newline="") as f:
-        reader = csv.reader(f)
-        cols = next(reader)
-        st, dt, pr, po, val, h = map(cols.index, ["Station_Code", "Date", "Province", "v1", pol, "human_effect"])
-        for line in reader:
-            code, day = line[st], line[dt]
-            if line[pr] != province or line[po] != pol or day not in eligible.get(code, ()):
-                raise ValueError(f"RF 结果存在错配或重复站日 {key} {code} {day}")
-            eligible[code].remove(day)
-            obs, human = finite(line[val]), finite(line[h])
-            if not math.isclose(days[code][day], obs, abs_tol=1e-8):
-                raise ValueError(f"RF 观测值和配对输入不一致 {key} {code} {day}")
-            all_date[day].append(human)
-            if code in keep:
-                by_date[day].append((obs, human))
-                if on_record is not None:
-                    on_record(code, day, obs, human)
-    if any(eligible.values()):
-        raise ValueError(f"RF 输出有缺行 {key}")
-    daily = [[d, len(v), fmean(x for x, _ in v), fmean(x for _, x in v)]
-             for d, v in sorted(by_date.items())]
-    valid_r2 = [finite(r["test_r_squared"]) for r in stats
-                if r["test_r_squared"] not in ("NA", "", "NaN", "-Inf", "Inf")]
-    return dict(paired=len(days), fitted=len(counts), kept=len(keep), daily=daily,
-                skip=sorted(days.keys() - counts.keys()), dropped=sorted(counts.keys() - keep),
-                r2=fmean(valid_r2) if valid_r2 else "",
-                alternate=[fmean(v) for _, v in sorted(all_date.items())] if len(keep) != len(counts) else [])
-
-
 def save(path, header, records):
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(header)
@@ -101,3 +30,65 @@ def save(path, header, records):
 
 def digest(path):
     return sha256(path.read_bytes()).hexdigest()
+
+
+def city_days(year, province, pol, sites, src, folder):
+    """all_valid。所有拟合成功且至少有 100 个有效日的站都参加当日平均。"""
+    predictions = folder / "analysis_results.csv"
+    stats = folder / "model_statistics.csv"
+    hashes = [digest(p) for p in (src, predictions, stats)]
+    mark = folder / "completed.json"
+    if (folder / "training.pending").exists():
+        raise ValueError(f"训练未完成 {folder}")
+    if mark.is_file():
+        signature = json.loads(mark.read_text(encoding="utf-8"))
+        # 不同导出版本的脚本签名长度可不同，配对表、污染物和两个输出必须相符。
+        if (not isinstance(signature, list) or len(signature) < 6 or signature[0] != hashes[0]
+                or signature[-4:] != [pol, 2, *hashes[1:]]):
+            raise ValueError(f"配对表或 RF 结果校验失败 {folder}")
+
+    key = year, province, pol
+    begin = date(year, 1, 1)
+    dates = {(begin + timedelta(days=i)).isoformat()
+             for i in range((date(year + 1, 1, 1) - begin).days)}
+    days = defaultdict(dict)
+    with src.open(encoding="utf-8-sig", newline="") as f:
+        reader = csv.reader(f)
+        cols = next(reader)
+        st, dt, pr, po, val, wind = map(cols.index, ["Station_Code", "Date", "Province", "v1", pol, "Mean_Wind_Speed"])
+        for line in reader:
+            s, d = line[st], line[dt]
+            if (s not in sites or line[pr] != province or line[po] != pol or
+                    d not in dates or d in days[s]):
+                raise ValueError(f"配对表分组或重复站日异常 {key} {s} {d}")
+            days[s][d] = None if line[wind] in ("", "NA") or line[val] in ("", "NA") else finite(line[val])
+    eligible = {s: {d for d, value in ds.items() if value is not None} for s, ds in days.items()}
+    eligible = {s: ds for s, ds in eligible.items() if len(ds) >= 100}
+    models = list(rows(stats))
+    counts = {r["Station_Code"]: int(r["n_obs"]) for r in models}
+    if len(counts) != len(models) or counts != {s: len(ds) for s, ds in eligible.items()}:
+        raise ValueError(f"拟合站或有效日数不符 {key}")
+    if any(int(r["oob_n_trees"]) != 300 for r in models):
+        raise ValueError(f"非 300 棵树的 RF 输出 {key}")
+    values = defaultdict(lambda: defaultdict(list))
+    with predictions.open(encoding="utf-8-sig", newline="") as f:
+        reader = csv.reader(f)
+        cols = next(reader)
+        st, dt, pr, po, val, h = map(cols.index, ["Station_Code", "Date", "Province", "v1", pol, "human_effect"])
+        for line in reader:
+            s, d = line[st], line[dt]
+            if line[pr] != province or line[po] != pol or d not in eligible.get(s, ()):
+                raise ValueError(f"逐站结果错配或有重复站日 {key} {s} {d}")
+            eligible[s].remove(d)
+            obs, norm = finite(line[val]), finite(line[h])
+            if not math.isclose(days[s][d], obs, abs_tol=1e-8):
+                raise ValueError(f"观测值和配对输入不一致 {key} {s} {d}")
+            values[sites[s]][d].append((obs, norm))
+    if any(eligible.values()):
+        raise ValueError(f"逐站结果缺行 {key}")
+    cities = {}
+    for city, series in values.items():
+        cities[city] = {d: (len(pairs), fmean(x for x, _ in pairs), fmean(y for _, y in pairs))
+                        for d, pairs in series.items()}
+    audit = [year, province, pol, len(days), len(counts), sum(counts.values()), len(cities), *hashes]
+    return cities, audit

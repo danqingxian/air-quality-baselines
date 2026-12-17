@@ -1,4 +1,4 @@
-args <- if (exists("task_args", inherits = FALSE)) task_args else commandArgs(trailingOnly = TRUE)
+args <- commandArgs(trailingOnly = TRUE)
 
 options(repos = structure(c(CRAN = "http://cran.us.r-project.org")))
 
@@ -126,13 +126,12 @@ result_per_station <- data_ready %>%
           "dm_rh"),
       n_trees   = 300,
       n_samples = 300,
-      verbose   = !exists("fast_do_all", mode = "function")
+      verbose   = TRUE
     )
     if (!is.na(n_cores_arg) && "n_cores" %in% names(formals(rmw_do_all))) {
       do_args$n_cores <- n_cores_arg
     }
-    engine <- if (exists("fast_do_all", mode = "function")) fast_do_all else rmw_do_all
-    ln <- do.call(engine, do_args)
+    ln <- do.call(rmw_do_all, do_args)
 
     # [code 修改] 记录模型表现：袋外(OOB) 指标 + 测试集 R²/RMSE/MAE
     ms <- tryCatch(as.data.frame(rmw_model_statistics(ln$model)), error = function(e) NULL)
