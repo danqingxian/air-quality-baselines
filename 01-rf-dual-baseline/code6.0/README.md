@@ -90,10 +90,6 @@ python main.py --level province --weight station --year 2024 2025 --pollutant PM
 | `<尺度>/daily/<年>_<污染物>.csv` | 区域逐日观测和去气象浓度，仅本地 |
 | `audit.csv` | 各省配对、拟合、入选站数、站点平均测试 R² 和输入文件校验值，仅本地 |
 
-无入选站或无法识别拐点的组合保留空值和原因。读表时先看“核查提示”和“全年未入选城市”。若任一基线采用的日数少于 10 天，表内提示核查。这个提示只用于检查短段，不改动拐点选择或计算值。
-
-2023 年 O₃ 源数据缺 1 月 7 日。2021 年新疆有一个 PM₂.₅ 站日原始值为 33,508 µg/m³，沿用源表，涉及该地区的结果待复核。历史配对过程保留跨站插值，建议结合原始记录核查异常。年度基线是研究指标，不能直接用来判定环境质量达标。
-
 ## 原版 01 复算
 
 ```sh
@@ -101,7 +97,7 @@ python main.py --legacy
 python main.py --legacy --year 2025 --province 湖北 --pollutant O3
 ```
 
-旧版使用 `result/Province_Baseline_Data/原始基线_年均值_1587站.csv` 中的 372 个独立原始基线值和 `result/Convert_Data/RF省日缓存.json`，同时校验配对表。无缓存时读取逐站 RF 输出。结果仍写入 `result/Province_Baseline_Data_With_WeatherRemove/`。旧版只适用于省级监测站等权 O₃、PM₂.₅。旧表的原始基线使用独立样本与计算规则，新版对两路用统一的入选站和基线函数，原始基线与相对变化可能不同。复现历史数字时使用 `--legacy`。
+旧版使用 `result/Province_Baseline_Data/原始基线_年均值_1587站.csv` 中的 372 个独立原始基线值和 `result/Convert_Data/RF省日缓存.json`，同时校验配对表。无缓存时读取逐站 RF 输出。结果仍写入 `result/Province_Baseline_Data_With_WeatherRemove/`。旧版只适用于省级监测站等权 O₃、PM₂.₅。
 
 ## 可选的批量预测加速
 
