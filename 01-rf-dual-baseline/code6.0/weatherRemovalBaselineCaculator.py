@@ -1,4 +1,4 @@
-"""对省级逐日去气象浓度独立计算基线及其相对变化。"""
+"""对每个空间单元的逐日浓度独立计算基线及其相对变化。"""
 import math
 from datetime import date, timedelta
 from statistics import fmean, pstdev
@@ -35,10 +35,10 @@ def ks(left, right):
 
 
 def baseline(values):
-    """只对 RF 归一化浓度取基线。索引偏移、短段回退及平局选择沿用原去气象程序。"""
+    """索引偏移、短段回退及平局选择沿用 6.0 的去气象基线算法。"""
     values = [finite(x) for x in values]
     if len(values) < 30:
-        raise ValueError("归一化浓度不足 30 天")
+        raise ValueError("有效浓度不足 30 天")
     mean, sd = fmean(values), pstdev(values)
     ordered = sorted(x for x in values if mean-3*sd <= x <= mean+3*sd)
     if len(ordered) < 30 or ordered[0] == ordered[-1]:

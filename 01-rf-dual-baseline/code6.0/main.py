@@ -1,4 +1,4 @@
-"""省级污染物双基线分析。路径由同目录的 config.yaml 指定。"""
+"""逐站 RF 去气象，按所选尺度与权重生成年度双基线。"""
 import argparse
 import json
 import os
@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from init import get_data_paths, load_config
-from dataConvert import YEARS, POLLUTANTS, digest, raw_table, read_stations, save
+from dataConvert import YEARS, LEGACY_POLLUTANTS, POLLUTANTS, digest, raw_table, read_stations, save
 from weatherRemove import fit
 from weatherRemovalBaselineCaculator import results
 
@@ -120,18 +120,161 @@ def run(year=None, province=None, pollutant=None, refit=False, jobs=1, out=None)
     print(f"已完成 {len(annual)} 组，{len(daily)} 个省日。结果在 {out}")
 
 
+def choose(values, allowed, label):
+    """接受参数列表、逗号分隔和常用中英文写法，固定输出顺序。"""
+    aliases = {"PM2.5": "PM25", "臭氧": "O3", "监测站等权": "station", "站点等权": "station",
+               "城市等权": "city", "省": "province", "省级": "province", "城市": "city",
+               "城市群": "cluster", "全部": "all"}
+    names = {str(x).upper(): x for x in allowed}
+    names.update(aliases)
+    names["ALL"] = "all"
+    if isinstance(values, str):
+        values = [values]
+    selected = set()
+    for value in values:
+        for part in str(value).replace("，", ",").split(","):
+            key = part.strip().upper().translate(str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789"))
+            item = names.get(key)
+            if item == "all":
+                selected.update(allowed)
+            elif item in allowed:
+                selected.add(item)
+            else:
+                raise ValueError(f"未知{label} {part!r}，可选 {', '.join(map(str, allowed))}")
+    if not selected:
+        raise ValueError(f"{label}不能为空")
+    return [x for x in allowed if x in selected]
+
+
+def ensure_predictions(config, keys, matched, weather, refit, jobs, library):
+    """只训练缺失的组。独立归档的旧结果也必须通过逐站、逐日核验。"""
+    if refit:
+        prepare_matched(config, matched, keys)
+    missing = []
+    archive = None
+    for year, prov, pol in keys:
+        rel = Path(str(year)) / pol / prov
+        folder = weather / rel
+        pred, stats = folder / "analysis_results.csv", folder / "model_statistics.csv"
+        if pred.is_file() and stats.is_file():
+            if not (folder / "completed.json").is_file():
+                if pol not in LEGACY_POLLUTANTS or (folder / "training.pending").exists():
+                    raise ValueError(f"{folder} 缺少 RF 完成标记，请核对中断的训练")
+                if archive is None:
+                    root = (HERE / config["base_result_dir"]).resolve()
+                    cache = root / config["output_directories"]["Converted_Data"] / config["daily_cache"]
+                    if not cache.exists():
+                        raise ValueError(f"{folder} 无完成标记，复用旧归档需提供原 RF 省日缓存")
+                    archive = json.loads(cache.read_text(encoding="utf-8"))
+                src = matched / rel / f"matched_data_with_{pol}.csv"
+                if archive[rel.as_posix()]["input"] != digest(src):
+                    raise ValueError(f"旧归档的配对表已变化 {rel}")
+            continue
+        if pred.exists() or stats.exists() or (folder / "completed.json").exists():
+            raise ValueError(f"{folder} 的 RF 输出不完整，请核对后再续跑")
+        missing.append((year, prov, pol))
+    if not missing:
+        return
+    if not refit:
+        raise ValueError(f"缺少 {len(missing)} 组逐站 RF 结果（首组 {missing[0]}），请准备数据后加 --refit")
+    print(f"准备拟合 {len(missing)} 组，其余 {len(keys)-len(missing)} 组复用逐站结果。", flush=True)
+    if library:
+        from rf_batch import fit_fast
+        fit_fast(missing, matched, weather, library, jobs)
+        return
+
+    def train(key):
+        year, prov, pol = key
+        rel = Path(str(year)) / pol / prov
+        print(f"RF 训练 {rel}", flush=True)
+        fit(matched / rel / f"matched_data_with_{pol}.csv", weather / rel, pol)
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for i in range(0, len(missing), jobs):
+            list(pool.map(train, missing[i:i+jobs]))
+
+
+def spatial(args):
+    from spatialBaseline import LEVELS, WEIGHTS, load_geography, report
+    config = load_config(HERE / "config.yaml")
+    options = config["analysis"]
+    years = choose(args.year or YEARS, YEARS, "年份")
+    pollutants = choose(args.pollutant or options["pollutants"], POLLUTANTS, "污染物")
+    levels = choose(args.level or options["levels"], LEVELS, "空间尺度")
+    weights = choose(args.weight or options["weights"], WEIGHTS, "权重")
+    if args.province and "cluster" in levels:
+        if args.level or len(levels) == 1:
+            raise ValueError("不能用单省截取城市群，请去掉 --province 或只选 city province")
+        levels.remove("cluster")
+    data = (HERE / config["base_data_dir"]).resolve()
+    root = (HERE / config["base_result_dir"]).resolve()
+    config["base_data_dir"] = str(data)
+    dirs = config["output_directories"]
+    matched = root / dirs["Matched_Data"]
+    weather = root / dirs["WeatherRemove_Data"]
+    cache = root / dirs["Converted_Data"] / "City_Daily"
+    inputs = {"站点名录": data / "StationList" / "StationList.csv",
+              "城市名称映射": HERE / options["aliases"]}
+    group_file = None
+    if "cluster" in levels:
+        group_file = (args.group_file or HERE / options["groups"]).resolve()
+        inputs["城市群名录"] = group_file
+    elif args.group_file:
+        raise ValueError("--group-file 需要选择 cluster")
+    stations, groups = load_geography(inputs["站点名录"], inputs["城市名称映射"], group_file)
+    if args.province:
+        if args.province not in stations:
+            raise ValueError("未找到省份，请使用站点名录中的简称，例如 湖北")
+        stations = {args.province: stations[args.province]}
+    provinces = sorted({p for members in groups.values() for p, _ in members}
+                       if levels == ["cluster"] else stations)
+    keys = [(y, p, pol) for y in years for pol in pollutants for p in provinces]
+    full = (years == YEARS and tuple(pollutants) == POLLUTANTS and tuple(levels) == LEVELS
+            and tuple(weights) == WEIGHTS and not args.province and not args.group_file)
+    name = "_".join(["-".join(map(str, years)) if years != YEARS else "all",
+                     "-".join(pollutants), "-".join(levels), "-".join(weights), args.province or "all"])
+    if args.group_file:
+        name += "_" + digest(group_file)[:10]
+    default = root / "dual_baselines"
+    out = (args.out or (default if full else root / "runs" / name)).resolve()
+    protected = [data, HERE, *(root / directory for directory in dirs.values())]
+    if out == root or out in root.parents or any(out == p or p in out.parents for p in protected):
+        raise ValueError("请使用独立的报告目录")
+    if not full and (out == default or default in out.parents):
+        raise ValueError("部分运行请另存，避免覆盖全量报告")
+    ensure_predictions(config, keys, matched, weather, args.refit, args.jobs, args.fast_lib)
+    report(years, pollutants, levels, weights, stations, groups, matched, weather, cache, out, inputs)
+
+
 def main():
-    parser = argparse.ArgumentParser(description="计算原始基线与随机森林去气象基线的相对变化")
-    parser.add_argument("--year", type=int, choices=YEARS)
-    parser.add_argument("--province", help="省份简称，例如 湖北")
-    parser.add_argument("--pollutant", choices=POLLUTANTS)
-    parser.add_argument("--refit", action="store_true", help="从配对表调用 R 训练随机森林，支持断点续跑")
-    parser.add_argument("--jobs", type=int, choices=range(1, 7), default=1, help="并发训练任务数，每个任务使用 2 个 R 线程")
-    parser.add_argument("--out", type=Path, help="另存报告的目录，默认按 config.yaml 输出")
+    parser = argparse.ArgumentParser(description="计算年度原始基线与随机森林去气象基线")
+    parser.add_argument("--year", nargs="+", help="2020 至 2025 中的一年或多年，默认全部")
+    parser.add_argument("--province", help="只计算该省的城市和省级结果，例如 湖北")
+    parser.add_argument("--pollutant", "--pollutants", nargs="+", help="O3 PM2.5 PM10 SO2 NO2 CO，可多选")
+    parser.add_argument("--level", "--levels", nargs="+", help="city province cluster，可多选")
+    parser.add_argument("--weight", "--weights", nargs="+", help="station city，可多选，单个城市内按站均值")
+    parser.add_argument("--group-file", type=Path, help="自定义城市群 CSV，省份、城市与站点名录对应")
+    parser.add_argument("--refit", action="store_true", help="生成缺失配对表和逐站 RF，已有完整结果核验后复用")
+    parser.add_argument("--jobs", type=int, choices=range(1, 13), default=1, help="并发 R 任务数，每个任务 2 线程")
+    parser.add_argument("--fast-lib", type=Path, help="可选的 rf_predict 动态库，须与 --refit 同用")
+    parser.add_argument("--out", type=Path, help="另存报告的目录")
+    parser.add_argument("--legacy", action="store_true", help="按旧版 01 的独立原始基线表复算 O3、PM25 省级结果")
     args = parser.parse_args()
     if args.province is not None and not args.province.isalpha():
         parser.error("请使用省份简称")
-    run(**vars(args))
+    if args.fast_lib and not args.refit:
+        parser.error("--fast-lib 需要 --refit")
+    if args.legacy:
+        if args.level or args.weight or args.group_file or args.fast_lib:
+            parser.error("--legacy 固定为省级、监测站等权，仅支持原 R 入口")
+        years = choose(args.year, YEARS, "年份") if args.year else []
+        pols = choose(args.pollutant, LEGACY_POLLUTANTS, "污染物") if args.pollutant else []
+        if len(years) > 1 and years != YEARS:
+            parser.error("--legacy 只支持单年或全部年份")
+        run(years[0] if len(years) == 1 else None, args.province, pols[0] if len(pols) == 1 else None,
+            args.refit, args.jobs, args.out)
+    else:
+        spatial(args)
 
 
 if __name__ == "__main__":

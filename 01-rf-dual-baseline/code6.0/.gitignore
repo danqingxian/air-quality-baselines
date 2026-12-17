@@ -12,3 +12,5 @@ __pycache__/
 *.bat
 *.cmd
 tmp/
+!city_aliases.csv
+!city_groups.csv

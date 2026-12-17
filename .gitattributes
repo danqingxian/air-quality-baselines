@@ -1,0 +1,6 @@
+# Keep hashes in run.json stable on checkout across platforms.
+01-rf-dual-baseline/code6.0/city_*.csv text eol=lf
+01-rf-dual-baseline/code6.0/*.R text eol=lf
+01-rf-dual-baseline/code6.0/rf_predict.c text eol=lf
+# csv.writer produces RFC 4180 CRLF records on every platform.
+01-rf-dual-baseline/result/dual_baselines/*/annual.csv -text whitespace=cr-at-eol

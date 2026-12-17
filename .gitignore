@@ -52,3 +52,13 @@ Thumbs.db
 *.bat
 *.cmd
 *.lnk
+
+# Publish only the aggregate annual tables and their run manifest.
+!/01-rf-dual-baseline/result/dual_baselines/
+/01-rf-dual-baseline/result/dual_baselines/*
+!/01-rf-dual-baseline/result/dual_baselines/run.json
+!/01-rf-dual-baseline/result/dual_baselines/city/
+!/01-rf-dual-baseline/result/dual_baselines/province/
+!/01-rf-dual-baseline/result/dual_baselines/cluster/
+/01-rf-dual-baseline/result/dual_baselines/*/*
+!/01-rf-dual-baseline/result/dual_baselines/*/annual.csv

@@ -8,3 +8,11 @@ output_directories:
   Province_Baseline_Data_With_WeatherRemove: "Province_Baseline_Data_With_WeatherRemove"
 original_baseline: "原始基线_年均值_1587站.csv"
 daily_cache: "RF省日缓存.json"
+
+# 直接运行 python main.py 时的默认值。命令行同名参数可覆盖这些选项。
+analysis:
+  pollutants: [O3, PM25, PM10, SO2, NO2, CO]
+  levels: [city, province, cluster]
+  weights: [station, city]
+  aliases: city_aliases.csv
+  groups: city_groups.csv

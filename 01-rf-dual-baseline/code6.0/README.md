@@ -1,108 +1,115 @@
-# 省级大气污染物气象归一化与双基线分析
+# 随机森林去气象与年度双基线
 
-基于固定的 1,587 站名录，使用随机森林估计气象归一化后的逐日浓度，并比较归一化前后的省级年度基线。研究期为 2020—2025 年，覆盖 31 个省级地区。O₃ 使用日最大 8 小时平均浓度，PM₂.₅ 使用日均浓度，单位均为 µg/m³。实际参与拟合的站点数量随年份和污染物变化。
+在固定的 1,587 站名录上，按站点、年份、污染物拟合随机森林。观测浓度和去气象浓度按同一规则汇总成区域日序列，再分别识别年度基线。提供城市、省级、城市群三个尺度以及监测站等权、城市等权两种汇总方式。
 
-## 项目结构
+[城市年度结果](../result/dual_baselines/city/annual.csv) · [省级年度结果](../result/dual_baselines/province/annual.csv) · [城市群年度结果](../result/dual_baselines/cluster/annual.csv) · [运行记录](../result/dual_baselines/run.json)
 
-仓库只保存源码、配置和目录占位文件。原始观测、配对表、原始基线、RF 缓存及计算结果需在本地另行准备。下图展示准备好数据后的目录。
+## 快速使用
 
-程序沿用 6.0 的相对路径约定。`code6.0`、`data`、`result` 位于同一父目录。配置文件中的相对路径以 `config.yaml` 所在目录为基准。
-
-```text
-├── code6.0/
-│   ├── main.py
-│   ├── config.yaml
-│   ├── init.py
-│   ├── dataMatching.py
-│   ├── weatherRemove.py
-│   ├── weather_analysis.R
-│   ├── dataConvert.py
-│   ├── weatherRemovalBaselineCaculator.py
-│   ├── requirements.txt
-│   └── README.md
-├── data/
-│   ├── StationList/
-│   └── MeteorologicalData/
-└── result/
-    ├── Matched_Data/
-    ├── WeatherRemove_Data/
-    ├── Convert_Data/
-    ├── Province_Baseline_Data/
-    └── Province_Baseline_Data_With_WeatherRemove/
-```
-
-## 环境与运行
-
-使用 Python 3.11。在仓库根目录依次执行以下命令，安装依赖并检查可用参数。查看帮助无需研究数据。
+在 `01-rf-dual-baseline/code6.0` 目录使用 Python 3.11。
 
 ```sh
-cd 01-rf-dual-baseline/code6.0
 python -m pip install -r requirements.txt
 python main.py --help
+python -m unittest discover -v
 ```
 
-### 复算已有结果
-
-先按[数据格式](#数据格式)准备完整的原始基线表，共 31 个省级地区 × 6 年 × 2 种污染物，合计 372 行。即使只选一个省份或使用 `--refit`，程序也会先校验整张表。
-
-准备好配对表和 RF 省日缓存后，在 `code6.0` 目录运行以下命令复算全国年度结果。
+首次计算先准备下文的原始数据，在 R 控制台执行 `install.packages(c("dplyr", "rmweather", "ranger", "ggplot2", "purrr"))`，确保终端能执行 `Rscript --version`。按需使用下列命令。
 
 ```sh
-python main.py
-```
-
-默认运行会核对配对表与缓存中的 SHA-256 值，使用已保存的省级逐日序列重新确定基线和百分比。没有省日缓存时，程序从 `result/WeatherRemove_Data/<年>/<污染物>/<省份>/` 读取 `analysis_results.csv` 和 `model_statistics.csv`。这两种复算方式均无需 R。
-
-### 重新训练随机森林
-
-重训时需能在终端执行 `Rscript --version`。在 R 控制台安装依赖。
-
-```r
-install.packages(c("dplyr", "rmweather", "ranger", "ggplot2", "purrr"))
-```
-
-按[数据格式](#数据格式)准备原始基线表和相应的配对表，或提供完整的原始日表与站点名录。第一条命令仅重训一组，第二条命令重训全国。
-
-```sh
-python main.py --refit --year 2024 --province 海南 --pollutant O3
+# 首次运行，从日表生成缺失配对表和 RF 结果，再汇总所有组合
 python main.py --refit --jobs 2
+
+# 本地已有完整逐站结果，直接复算全部双基线
+python main.py
+
+# 只看 2025 年湖北省与省内各城市的 O₃、PM₂.₅，两种省级权重均输出
+python main.py --province 湖北 --year 2025 --pollutant O3 PM2.5
+
+# 只看三大城市群，六年，四种污染物，城市等权
+python main.py --level cluster --weight city --pollutant PM10 SO2 NO2 CO
+
+# 2024 和 2025 年，所有省份，监测站等权，只算 PM₂.₅
+python main.py --level province --weight station --year 2024 2025 --pollutant PM25
 ```
 
-复核环境为 Windows、R 4.6.2、rmweather 0.2.63、ranger 0.18.0。其他版本的重训结果可能略有差异。
+`config.yaml` 的 `analysis` 段控制默认组合，命令行选项优先。可以同时选多项，用空格或逗号分隔，也可写 `all`。
 
-`--jobs` 设置同时运行的省份、年份、污染物组合数，默认 1，每组使用 2 个 R 线程。全国共 372 组。中断后重复执行同一命令，程序核对输入、脚本和已完成文件后续跑。指定 `--out` 只改变报告保存位置。需要独立训练时，在配置中将 `WeatherRemove_Data` 指向新的目录。
+| 参数 | 取值 | 说明 |
+| --- | --- | --- |
+| `--pollutant` | `O3 PM25 PM10 SO2 NO2 CO` | 接受 `PM2.5`、`O₃` 等写法。O₃ 用日最大 8 小时平均，其他用日均。CO 为 mg/m³，其余为 µg/m³ |
+| `--level` | `city province cluster` | 城市、省级、城市群 |
+| `--weight` | `station city` | 监测站等权、城市等权。单城内两种算法相同，城市表只出一份站均值结果 |
+| `--year` | 2020 至 2025 | 默认六年，逐年识别拐点 |
+| `--province` | 如 `湖北` | 仅筛选城市和省级。指定单省时自动跳过默认城市群，显式同时要求城市群时会报错 |
+| `--group-file` | 自定义 CSV 路径 | 直接替换默认城市群表，可自行选择区域。支持跨省，一城可属多组 |
+| `--refit`、`--jobs` | 开关、1 至 12 | 按需补齐缺失的逐站 RF 输出，默认 1 个 R 进程，每进程 2 个线程 |
+| `--out` | 独立报告目录 | 只改变报告位置。默认全量与筛选运行分开，避免相互覆盖 |
 
 ## 数据格式
 
+`code6.0/`、`data/` 与 `result/` 同级。配置中的相对路径从 `code6.0/` 解析。公开仓库提供汇总表、配置和源码，以下原始数据需另行准备。
+
 | 路径 | 内容 |
 | --- | --- |
-| `data/StationList/StationList.csv` | 固定站点名录，包含监测点编码、名称、城市、省份、经度和纬度 |
-| `data/MeteorologicalData/<年>/<变量>/` | 每个目录一张 CSV。气象变量为 PRS、RHU、TEM、WIN，污染物为 O3、PM25 |
-| `result/Province_Baseline_Data/原始基线_年均值_1587站.csv` | 已独立计算的原始基线。按年份、省份和污染物匹配，保留表内两位小数 |
-| `result/Matched_Data/<年>/<污染物>/<省份>/` | 站点逐日浓度与气象配对表 |
-| `result/Convert_Data/RF省日缓存.json` | 已有 RF 结果汇总的省日序列和配对表校验值，供快速复算使用 |
+| `data/StationList/StationList.csv` | 固定站点名录，含监测点编码、名称、城市、省份、经度和纬度 |
+| `data/MeteorologicalData/<年>/<变量>/` | 每个目录一张 CSV。气象为 PRS、RHU、TEM、WIN。污染物目录名与上表英文代码一致，污染物日表首列为站号，其余列按日期展开 |
+| `result/Matched_Data/<年>/<污染物>/<省份>/` | `matched_data_with_<污染物>.csv`，站点逐日浓度与气象的配对表 |
+| `result/WeatherRemove_Data/<年>/<污染物>/<省份>/` | 逐站 `analysis_results.csv` 和 `model_statistics.csv`。新训练还生成 `completed.json` |
+| `result/Convert_Data/City_Daily/` | 由配对表、逐站结果和城市映射校验后生成的本地缓存 |
 
-首次从原始日表运行时，准备 `data` 和独立原始基线表，使用 `--refit`。当指定年份和污染物没有配对表时，程序调用 `dataMatching.py` 生成全国配对表，再训练所选地区。重训会优先使用已有配对表。更换日表或站点名单时，请将 `Matched_Data` 和 `WeatherRemove_Data` 指向新目录，并核实原始基线表与新输入一致。当前输入校验针对 2020—2025 年全国两种污染物的完整基线表。
+已有配对表、逐站结果和站点名录时无需运行 R。O₃ 和 PM₂.₅ 旧归档若没有完成标记，需同时提供 `result/Convert_Data/RF省日缓存.json` 核实配对表。其他污染物需保留训练时生成的完成标记。换原始日表或站点名录时，在 `config.yaml` 中给 `Matched_Data` 和 `WeatherRemove_Data` 指定新的目录，避免复用旧配对表。改变权重或城市群成员无需重训。
 
 ## 计算方法
 
-1. 读取观测浓度的原始基线。逐站对原始日浓度进行气象归一化，使用 300 棵树、300 次重抽样和随机种子 42。归一化保留日期趋势。
-2. 有效观测少于 100 天的站点跳过拟合。按原省均规则，在同一地区、年份和污染物内保留记录天数达到组内最大值的拟合站，按日等权平均。
-3. 用归一化后的省日序列独立计算第二条基线。沿用 6.0 的 3 倍标准差筛选、累计 R² 和双拐点判别规则。两条基线允许采用不同日期和天数。仅计算这两条基线。
-4. 人为基线占比为去气象基线除以原始基线再乘 100%。归一化相对变化为 100% 减去该占比。正值表示归一化后基线降低，负值表示升高。CSV 中以 `_pct` 结尾的列已乘以 100。
+1. 沿用 6.0 的气象匹配与插值。每站逐年、逐污染物训练 RF，300 棵树、300 次重抽样，种子 42，归一化保留日期趋势。站点少于 100 个有效日跳过拟合。按旧版省级规则，在同一省、年份和污染物内，保留记录天数达到组内最大值的拟合站。各尺度共用同一批入选站。
+2. 每个站日配对观测值和去气象值。监测站等权对区域当日有效站直接求均值。城市等权先在每城内求站均值，再对当日有值的各城市求均值。两路浓度使用相同分母，缺失不补零。城市群直接从成员城市汇总，不经过省均值。
+3. 对两条区域日序列各自做 3 倍标准差筛选、相对累积频率与累计 R² 拐点识别，沿用 6.0 去气象基线函数的短段回退和 K-S 平局规则。两条基线入选的日期与日数可以不同。先汇总每日浓度再算基线，不能直接平均各城市的年度基线。
+4. 去气象基线占比 = 100 × 去气象基线 ÷ 原始基线。归一化相对变化 = 100 − 该占比。正值表示归一化后基线降低，负值表示升高。气象归一化序列仍可能包含自然源、背景和区域传输，百分比不直接表示排放源贡献率。
 
-“人为驱动”是气象归一化浓度的相对表征，可能包含自然源、背景和区域传输等影响。两条基线的相对变化不能直接解释为排放源贡献率。原配对过程保留了跨站插值的历史处理，复核不同站点口径时应同时检查缺测与筛站记录。
+### 城市与城市群
 
-## 输出
+[城市别名表](city_aliases.csv)按省份和原城市名归并历史地名、部分县级市等。固定名录的 368 个原始地名对应 337 个城市统计单元，石河子、五家渠单列。按本研究口径固定六年成员，实际入选城市数随年份、污染物而变。[城市群表](city_groups.csv)列出原城市名、归并单元与参考来源。
 
-逐站拟合结果写入 `result/WeatherRemove_Data/<年>/<污染物>/<省份>/`，首次重训时创建。全国复算报告位于 `result/Province_Baseline_Data_With_WeatherRemove/`。指定地区时，报告按年份、污染物和省份分目录保存。全国重训报告另存于该目录的 `refit/` 下。
+| 区域 | 名录城市数 | 范围依据 |
+| --- | ---: | --- |
+| 京津冀 | 13 | [北京、天津和河北省各市](https://www.nea.gov.cn/132026346_31n.pdf#page=54)，不含周边扩展城市 |
+| 长三角 | 41 | [生态环境部区域统计范围](https://www.mee.gov.cn/hjzl/dqhj/cskqzlzkyb/202401/W020240125537152570501.pdf#page=8)，沪苏浙皖 |
+| 珠三角 | 9 | [生态环境部区域统计范围](https://www.mee.gov.cn/hjzl/dqhj/cskqzlzkyb/202401/W020240125537152570501.pdf#page=8)，广东省内九市 |
+
+可用三列 `城市群,省份,城市` 制作 UTF-8 CSV，城市可填名录原名或归并名，成员按归并单元去重。若额外提供 `地级单元`，程序会核验与别名表是否一致。政策重点管控区范围随文件和年份变化，若研究特定政策，应另行提供对应名单。
+
+## 输出与核查
+
+全量输出在 `result/dual_baselines/`，筛选运行的默认输出在 `result/runs/<所选参数>/`。公开年度表为 UTF-8 CSV，可下载后用 Excel 打开。
 
 | 文件 | 内容 |
 | --- | --- |
-| `年度双基线.csv` | 两条基线、相对变化、样本量、拐点选择和各站测试集 R² 的平均值 |
-| `省级逐日浓度.csv` | 日期、入选站数、观测均值和气象归一化浓度 |
-| `站点与日期核查.csv` | 未拟合站、汇总时筛除的站和缺失日期 |
-| `筛站影响核查.csv` | 受筛站影响的组，列出按每日有效站汇总的对照结果 |
-| `运行记录.json` | 运行方式、样本数、输入基线表和输出文件的校验值 |
+| `<city 或 province 或 cluster>/annual.csv` | 年度双基线、相对变化、拐点、基线日数、站点数、覆盖城市数和核查提示 |
+| `run.json` | 参数、覆盖情况、输入名录与年度表的 SHA-256 |
+| `<尺度>/daily/<年>_<污染物>.csv` | 区域逐日观测和去气象浓度，仅本地 |
+| `audit.csv` | 各省配对、拟合、入选站数、站点平均测试 R² 和输入文件校验值，仅本地 |
 
-报告以 CSV 和 JSON 保存。仓库不包含 Excel 工作簿，程序也不会生成或更新 Excel。
+无入选站或无法识别拐点的组合保留空值和原因。读表时先看“核查提示”和“全年未入选城市”。若任一基线采用的日数少于 10 天，表内提示核查。这个提示只用于检查短段，不改动拐点选择或计算值。
+
+2023 年 O₃ 源数据缺 1 月 7 日。2021 年新疆有一个 PM₂.₅ 站日原始值为 33,508 µg/m³，沿用源表，涉及该地区的结果待复核。历史配对过程保留跨站插值，建议结合原始记录核查异常。年度基线是研究指标，不能直接用来判定环境质量达标。
+
+## 原版 01 复算
+
+```sh
+python main.py --legacy
+python main.py --legacy --year 2025 --province 湖北 --pollutant O3
+```
+
+旧版使用 `result/Province_Baseline_Data/原始基线_年均值_1587站.csv` 中的 372 个独立原始基线值和 `result/Convert_Data/RF省日缓存.json`，同时校验配对表。无缓存时读取逐站 RF 输出。结果仍写入 `result/Province_Baseline_Data_With_WeatherRemove/`。旧版只适用于省级监测站等权 O₃、PM₂.₅。旧表的原始基线使用独立样本与计算规则，新版对两路用统一的入选站和基线函数，原始基线与相对变化可能不同。复现历史数字时使用 `--legacy`。
+
+## 可选的批量预测加速
+
+默认走 `rmweather::rmw_do_all`。本批新增 PM₁₀、SO₂、NO₂、CO 使用 R 4.6.2、rmweather 0.2.63、ranger 0.18.0 的批量路径，O₃ 和 PM₂.₅ 复用已归档的逐站结果。批量路径沿用原 RF 训练，预计算目标日期与重抽样供体日的预测组合，再按原顺序抽样。仅支持上述两个 R 包版本。可在 Windows 下用 Zig 0.13 编译，生成的库仅保存在本地。
+
+```sh
+zig cc -O3 -shared rf_predict.c -o ../result/rf_predict.dll
+python main.py --refit --jobs 2 --fast-lib ../result/rf_predict.dll
+```
+
+仅使用自己编译的动态库。中断后再次运行会校验已完成的组。发现不完整或校验失败的组时，应先核对相应目录及日志。

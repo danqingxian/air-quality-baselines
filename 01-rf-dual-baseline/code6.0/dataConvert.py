@@ -6,7 +6,8 @@ from hashlib import sha256
 from statistics import fmean
 
 YEARS = list(range(2020, 2026))
-POLLUTANTS = ("O3", "PM25")
+LEGACY_POLLUTANTS = ("O3", "PM25")
+POLLUTANTS = LEGACY_POLLUTANTS + ("PM10", "SO2", "NO2", "CO")
 
 
 def rows(path):
@@ -29,12 +30,13 @@ def raw_table(path):
             raise ValueError(f"原始基线重复 {key}")
         raw[key] = finite(r["原始基线"])
     provinces = {p for _, p, _ in raw}
-    if len(provinces) != 31 or set(raw) != {(y, p, q) for y in YEARS for p in provinces for q in POLLUTANTS}:
+    if len(provinces) != 31 or set(raw) != {(y, p, q) for y in YEARS for p in provinces for q in LEGACY_POLLUTANTS}:
         raise ValueError("原始表须覆盖 31 省 × 6 年 × 2 种污染物，请核实年份、省名与污染物")
     return raw
 
 
-def read_stations(matched, folder, key):
+def read_stations(matched, folder, key, on_record=None):
+    """按原 01 规则核验逐站结果，可同时收集每个入选站的观测和归一化日值。"""
     year, province, pol = key
     days = defaultdict(dict)
     with matched.open(encoding="utf-8-sig", newline="") as f:
@@ -73,11 +75,14 @@ def read_stations(matched, folder, key):
             all_date[day].append(human)
             if code in keep:
                 by_date[day].append((obs, human))
+                if on_record is not None:
+                    on_record(code, day, obs, human)
     if any(eligible.values()):
         raise ValueError(f"RF 输出有缺行 {key}")
     daily = [[d, len(v), fmean(x for x, _ in v), fmean(x for _, x in v)]
              for d, v in sorted(by_date.items())]
-    valid_r2 = [finite(r["test_r_squared"]) for r in stats if r["test_r_squared"] not in ("NA", "", "NaN")]
+    valid_r2 = [finite(r["test_r_squared"]) for r in stats
+                if r["test_r_squared"] not in ("NA", "", "NaN", "-Inf", "Inf")]
     return dict(paired=len(days), fitted=len(counts), kept=len(keep), daily=daily,
                 skip=sorted(days.keys() - counts.keys()), dropped=sorted(counts.keys() - keep),
                 r2=fmean(valid_r2) if valid_r2 else "",
