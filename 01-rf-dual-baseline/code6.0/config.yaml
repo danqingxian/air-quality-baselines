@@ -15,4 +15,6 @@ analysis:
   levels: [city, province, cluster]
   weights: [station, city]
   aliases: city_aliases.csv
-  groups: city_groups.csv
+  groups: [policy_groups.csv, monitoring_groups.csv, historic_groups.csv]
+  station_rules: [max_days, all_valid]
+  trim_points: [5, 10]

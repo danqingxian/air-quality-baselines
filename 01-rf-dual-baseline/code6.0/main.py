@@ -4,11 +4,12 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from init import get_data_paths, load_config
-from dataConvert import YEARS, LEGACY_POLLUTANTS, POLLUTANTS, digest, raw_table, read_stations, save
+from dataConvert import YEARS, LEGACY_POLLUTANTS, POLLUTANTS, digest, raw_table, read_stations, rows, save
 from weatherRemove import fit
 from weatherRemovalBaselineCaculator import results
 
@@ -128,7 +129,7 @@ def choose(values, allowed, label):
     names = {str(x).upper(): x for x in allowed}
     names.update(aliases)
     names["ALL"] = "all"
-    if isinstance(values, str):
+    if isinstance(values, (str, int)):
         values = [values]
     selected = set()
     for value in values:
@@ -195,13 +196,23 @@ def ensure_predictions(config, keys, matched, weather, refit, jobs, library):
 
 
 def spatial(args):
+    from dataConvert import STATION_RULES
     from spatialBaseline import LEVELS, WEIGHTS, load_geography, report
+    from weatherRemovalBaselineCaculator import TRIM_POINTS
     config = load_config(HERE / "config.yaml")
     options = config["analysis"]
     years = choose(args.year or YEARS, YEARS, "年份")
     pollutants = choose(args.pollutant or options["pollutants"], POLLUTANTS, "污染物")
     levels = choose(args.level or options["levels"], LEVELS, "空间尺度")
+    if args.list_groups or ((args.group or args.group_file) and not args.level):
+        levels = ["cluster"]
     weights = choose(args.weight or options["weights"], WEIGHTS, "权重")
+    station_rules = choose(args.station_rule or options["station_rules"], STATION_RULES, "筛站方式")
+    trim_points = choose(args.trim_points or options["trim_points"], TRIM_POINTS, "修尾达标点数")
+    if args.city_basis == "original":
+        if args.level and levels != ["city"]:
+            raise ValueError("原始地名只适用于 --level city，政策名单以归并后的统计单元为准")
+        levels = ["city"]
     if args.province and "cluster" in levels:
         if args.level or len(levels) == 1:
             raise ValueError("不能用单省截取城市群，请去掉 --province 或只选 city province")
@@ -213,15 +224,32 @@ def spatial(args):
     matched = root / dirs["Matched_Data"]
     weather = root / dirs["WeatherRemove_Data"]
     cache = root / dirs["Converted_Data"] / "City_Daily"
-    inputs = {"站点名录": data / "StationList" / "StationList.csv",
-              "城市名称映射": HERE / options["aliases"]}
+    if args.city_basis == "original":
+        cache = cache / "original_names"
+    inputs = {"站点名录": data / "StationList" / "StationList.csv"}
+    if args.city_basis != "original":
+        inputs["城市名称映射"] = HERE / options["aliases"]
     group_file = None
     if "cluster" in levels:
-        group_file = (args.group_file or HERE / options["groups"]).resolve()
-        inputs["城市群名录"] = group_file
-    elif args.group_file:
-        raise ValueError("--group-file 需要选择 cluster")
-    stations, groups = load_geography(inputs["站点名录"], inputs["城市名称映射"], group_file)
+        names = options["groups"]
+        group_file = ([args.group_file.resolve()] if args.group_file else
+                      [HERE / n for n in ([names] if isinstance(names, str) else names)])
+        for i, path in enumerate(group_file, 1):
+            inputs[f"区域名单{i} {path.name}"] = path
+        if args.list_groups:
+            for path in group_file:
+                print(path.name)
+                for name in sorted({r["城市群"] for r in rows(path)}):
+                    print(f"  {name}")
+            return
+    elif args.group_file or args.group:
+        raise ValueError("--group-file 和 --group 需要选择 cluster")
+    stations, groups = load_geography(inputs["站点名录"], inputs.get("城市名称映射"), group_file)
+    if args.group:
+        unknown = set(args.group) - set(groups)
+        if unknown:
+            raise ValueError(f"找不到区域 {sorted(unknown)}，可选 {sorted(groups)}")
+        groups = groups.subset(args.group)
     if args.province:
         if args.province not in stations:
             raise ValueError("未找到省份，请使用站点名录中的简称，例如 湖北")
@@ -230,11 +258,15 @@ def spatial(args):
                        if levels == ["cluster"] else stations)
     keys = [(y, p, pol) for y in years for pol in pollutants for p in provinces]
     full = (years == YEARS and tuple(pollutants) == POLLUTANTS and tuple(levels) == LEVELS
-            and tuple(weights) == WEIGHTS and not args.province and not args.group_file)
+            and tuple(weights) == WEIGHTS and not args.province and not args.group_file
+            and not args.group and tuple(station_rules) == STATION_RULES and tuple(trim_points) == TRIM_POINTS)
     name = "_".join(["-".join(map(str, years)) if years != YEARS else "all",
                      "-".join(pollutants), "-".join(levels), "-".join(weights), args.province or "all"])
-    if args.group_file:
-        name += "_" + digest(group_file)[:10]
+    name += "_" + "-".join(station_rules) + "_" + "-".join(map(str, trim_points))
+    if args.city_basis == "original":
+        name += "_original"
+    if args.group_file or args.group:
+        name += "_" + sha256(json.dumps([sorted(groups), [digest(p) for p in group_file]]).encode()).hexdigest()[:10]
     default = root / "dual_baselines"
     out = (args.out or (default if full else root / "runs" / name)).resolve()
     protected = [data, HERE, *(root / directory for directory in dirs.values())]
@@ -243,7 +275,11 @@ def spatial(args):
     if not full and (out == default or default in out.parents):
         raise ValueError("部分运行请另存，避免覆盖全量报告")
     ensure_predictions(config, keys, matched, weather, args.refit, args.jobs, args.fast_lib)
-    report(years, pollutants, levels, weights, stations, groups, matched, weather, cache, out, inputs)
+    reference = root / dirs["Province_Baseline_Data"] / config["original_baseline"]
+    use_reference = ("province" in levels and "station" in weights
+                     and set(LEGACY_POLLUTANTS).intersection(pollutants) and reference.is_file())
+    report(years, pollutants, levels, weights, stations, groups, matched, weather, cache, out, inputs,
+           station_rules=station_rules, trim_points=trim_points, reference_file=reference if use_reference else None)
 
 
 def main():
@@ -254,6 +290,13 @@ def main():
     parser.add_argument("--level", "--levels", nargs="+", help="city province cluster，可多选")
     parser.add_argument("--weight", "--weights", nargs="+", help="station city，可多选，单个城市内按站均值")
     parser.add_argument("--group-file", type=Path, help="自定义城市群 CSV，省份、城市与站点名录对应")
+    parser.add_argument("--group", nargs="+", help="仅汇总选定区域，可多选，例如 2023-汾渭平原")
+    parser.add_argument("--list-groups", action="store_true", help="查看内置或自定义区域名称，无需研究数据")
+    parser.add_argument("--city-basis", choices=("merged", "original"), default="merged",
+                        help="merged 使用归并单元，original 仅按名录原始地名输出城市表")
+    parser.add_argument("--station-rule", "--station-rules", nargs="+",
+                        help="max_days 省内有效日数最多的站，all_valid 全部拟合站，可多选")
+    parser.add_argument("--trim-points", nargs="+", help="累计 R² 不低于 0.95 的修尾门槛，5 或 10，可多选")
     parser.add_argument("--refit", action="store_true", help="生成缺失配对表和逐站 RF，已有完整结果核验后复用")
     parser.add_argument("--jobs", type=int, choices=range(1, 13), default=1, help="并发 R 任务数，每个任务 2 线程")
     parser.add_argument("--fast-lib", type=Path, help="可选的 rf_predict 动态库，须与 --refit 同用")
@@ -265,7 +308,8 @@ def main():
     if args.fast_lib and not args.refit:
         parser.error("--fast-lib 需要 --refit")
     if args.legacy:
-        if args.level or args.weight or args.group_file or args.fast_lib:
+        if (args.level or args.weight or args.group_file or args.group or args.list_groups or args.fast_lib
+                or args.station_rule or args.trim_points or args.city_basis != "merged"):
             parser.error("--legacy 固定为省级、监测站等权，仅支持原 R 入口")
         years = choose(args.year, YEARS, "年份") if args.year else []
         pols = choose(args.pollutant, LEGACY_POLLUTANTS, "污染物") if args.pollutant else []

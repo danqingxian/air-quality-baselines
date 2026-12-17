@@ -41,6 +41,26 @@ class GeographyTests(FileTest):
         self.assertEqual(groups, {"东": {("甲", "新名"), ("乙", "旧名")}, "西": {("甲", "新名")}})
         self.assertEqual(len(list(spatial.regions("city", sites, groups))), 2)
 
+    def test_city_split_for_a_single_policy(self):
+        header = ["城市群", "省份", "城市", "组内单元", "限定站号"]
+        parts = [("局部", "甲", "新名", "北", "A"), ("局部", "甲", "新名", "南", "B")]
+        save(self.groups, header, parts + [("全部", "甲", "新名", "", "")])
+        sites, groups = spatial.load_geography(self.stations, self.aliases, self.groups)
+        self.assertEqual(sites["甲"], {"A": "新名", "B": "新名"})
+        self.assertEqual(groups.subset(["局部"]).parts[("甲", "南")], {"B"})
+        self.assertEqual(groups.subset(["全部"]).parts, {})
+        for bad in [("局部", "甲", "新名", "西", "A"), ("局部", "甲", "新名", "", ""),
+                    ("局部", "甲", "新名", "西", "C")]:
+            save(self.groups, header, parts + [bad])
+            with self.assertRaises(ValueError):
+                spatial.load_geography(self.stations, self.aliases, self.groups)
+
+    def test_original_labels_and_cross_file_collision(self):
+        sites, _ = spatial.load_geography(self.stations, None)
+        self.assertEqual(set(sites["甲"].values()), {"旧名", "新名"})
+        with self.assertRaisesRegex(ValueError, "同名分组"):
+            spatial.load_geography(self.stations, self.aliases, [self.groups, self.groups])
+
     def test_duplicate_code_unknown_city_and_ambiguous_alias_are_rejected(self):
         for path, line in [(self.stations, "乙,其他,A"), (self.groups, "东,乙,新名"),
                            (self.aliases, "甲,旧名,其他")]:
@@ -84,6 +104,30 @@ class DailyTests(FileTest):
 
     def load(self):
         return spatial.city_days(self.key, self.sites, *self.paths)
+
+    def test_all_valid_reinstates_100_days_but_excludes_99(self):
+        strict, audit = self.load()
+        broad, other = spatial.city_days(self.key, self.sites, *self.paths, station_rule="all_valid")
+        self.assertEqual((audit[5], other[5]), (3, 4))
+        self.assertNotIn("短站", strict)
+        self.assertEqual(len(broad["短站"]), 100)
+        self.assertNotIn("缺测站", broad)
+        self.assertEqual(self.load(), (strict, audit))
+        self.assertEqual(spatial.aggregate(broad.values(), "station")[1][1:3], (4, 3))
+        self.assertEqual(spatial.aggregate(broad.values(), "station")[-1][1:3], (1, 1))
+
+    def test_four_variants_and_no_reference_required(self):
+        out = self.root / "report"
+        with redirect_stdout(StringIO()):
+            run = spatial.report([2024], ["O3"], ["province"], spatial.WEIGHTS,
+                                 {"甲": self.sites}, {}, *self.paths, out, {},
+                                 station_rules=("max_days", "all_valid"), trim_points=(5, 10))
+        self.assertEqual(run["RF省年污染物组数"], 1)
+        self.assertEqual(run["拟合站年污染物数"], 4)
+        self.assertEqual(len(list(rows(out / "province/annual.csv"))), 8)
+        self.assertEqual(list(rows(out / "reference_check.csv")), [])
+        for sub in ("daily", "daily_all_valid"):
+            self.assertEqual(len(list(rows(out / "province" / sub / "2024_O3.csv"))), 204)
 
     def test_station_filter_and_daily_weights_use_only_available_pairs(self):
         cities, audit = self.load()
@@ -138,6 +182,21 @@ class DailyTests(FileTest):
 
 
 class AnnualTests(unittest.TestCase):
+    def test_r2_threshold_count_applies_to_both_curves(self):
+        from weatherRemovalBaselineCaculator import cumulative_r2
+        values = list(range(1, 7)) + [100 + i ** 3 for i in range(31)]
+        self.assertEqual(len(cumulative_r2(values, 5)), 5)
+        self.assertEqual(len(cumulative_r2(values, 10)), 35)
+        daily = [(day(i), 1, 1, v, 2 * v) for i, v in enumerate(values)]
+        args = 2024, "O3", "province", "甲", "甲", "station", daily, [("甲", "城")], []
+        a, b = (spatial.summarize(*args, trim_points=m) for m in (5, 10))
+        self.assertNotEqual(a[7], b[7])
+        self.assertNotEqual(a[8], b[8])
+        check = list(spatial.check_reference([a, b], {(2024, "甲", "O3"): 2.0}))
+        self.assertEqual(check[0][3:5], ["max_days", 5])
+        self.assertEqual(check[0][-4:], [-1.0, 1.0, -50.0, "否"])
+        self.assertEqual(check[1][4], 10)
+
     def summary(self, daily, pol="CO"):
         record = spatial.summarize(2024, pol, "province", "甲", "甲", "city", daily,
                                    [("甲", "大城"), ("甲", "小城")], [])

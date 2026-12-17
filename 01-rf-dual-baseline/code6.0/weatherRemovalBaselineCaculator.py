@@ -6,8 +6,13 @@ from statistics import fmean, pstdev
 from dataConvert import finite
 
 
-def cumulative_r2(values):
+TRIM_POINTS = (5, 10)
+
+
+def cumulative_r2(values, trim_points=5):
     """复现 weatherRemovalBaselineCaculator 的 2…N-1 累积回归与修尾规则。"""
+    if trim_points not in TRIM_POINTS:
+        raise ValueError("修尾所需达标点数只能选 5 或 10")
     scores = []
     sy = syy = sxy = 0.0
     for n, y in enumerate(values[:-1], 1):
@@ -21,7 +26,7 @@ def cumulative_r2(values):
         yy = syy - sy*sy / n
         xy = sxy - (n+1)*sy / 2
         scores.append(min(1., xy*xy / (xx*yy)) if yy > 0 else 0.)
-    if sum(r >= .95 for r in scores) >= 5:
+    if sum(r >= .95 for r in scores) >= trim_points:
         while scores and scores[-1] < .95:
             scores.pop()
     return scores
@@ -34,7 +39,7 @@ def ks(left, right):
     return max(1 - left.count(left[-1])/len(left), 1 - right.count(right[0])/len(right))
 
 
-def baseline(values):
+def baseline(values, trim_points=5):
     """索引偏移、短段回退及平局选择沿用 6.0 的去气象基线算法。"""
     values = [finite(x) for x in values]
     if len(values) < 30:
@@ -43,10 +48,10 @@ def baseline(values):
     ordered = sorted(x for x in values if mean-3*sd <= x <= mean+3*sd)
     if len(ordered) < 30 or ordered[0] == ordered[-1]:
         raise ValueError("去极值后有效日不足或浓度恒定，无法识别拐点")
-    scores = cumulative_r2(ordered)
+    scores = cumulative_r2(ordered, trim_points)
     first = scores.index(max(scores[len(scores)//6:]))
     second = first
-    latter = cumulative_r2(ordered[first+1:len(scores)])
+    latter = cumulative_r2(ordered[first+1:len(scores)], trim_points)
     if len(latter) >= 5:
         j = latter.index(max(latter[len(latter)//6:]))
         if len(latter)//6 + 2 < j < len(latter) - 3:

@@ -8,6 +8,7 @@ from statistics import fmean
 YEARS = list(range(2020, 2026))
 LEGACY_POLLUTANTS = ("O3", "PM25")
 POLLUTANTS = LEGACY_POLLUTANTS + ("PM10", "SO2", "NO2", "CO")
+STATION_RULES = ("max_days", "all_valid")
 
 
 def rows(path):
@@ -35,8 +36,10 @@ def raw_table(path):
     return raw
 
 
-def read_stations(matched, folder, key, on_record=None):
-    """按原 01 规则核验逐站结果，可同时收集每个入选站的观测和归一化日值。"""
+def read_stations(matched, folder, key, on_record=None, station_rule="max_days"):
+    """先核验所有拟合站，再按规则筛选。两条序列只使用当天有配对值的站。"""
+    if station_rule not in STATION_RULES:
+        raise ValueError(f"未知筛站规则 {station_rule}")
     year, province, pol = key
     days = defaultdict(dict)
     with matched.open(encoding="utf-8-sig", newline="") as f:
@@ -57,7 +60,7 @@ def read_stations(matched, folder, key, on_record=None):
     if any(int(r["oob_n_trees"]) != 300 for r in stats):
         raise ValueError(f"非 300 棵树 RF 结果 {key}")
     max_days = max(counts.values())
-    keep = {s for s, n in counts.items() if n == max_days}
+    keep = {s for s, n in counts.items() if station_rule == "all_valid" or n == max_days}
     by_date = defaultdict(list)
     all_date = defaultdict(list)
     with (folder / "analysis_results.csv").open(encoding="utf-8-sig", newline="") as f:
