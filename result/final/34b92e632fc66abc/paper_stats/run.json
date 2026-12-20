@@ -1,0 +1,54 @@
+{
+  "说明": "论文结果 ①②③ 的统计，见 code/paper_stats/README.md",
+  "主时段": [
+    2023,
+    2024,
+    2025
+  ],
+  "逐年分析": "2020—2025，只用六年基线都有的城市",
+  "O3第90百分位数_日表与国标口径之差": {
+    "中位数": 0.273,
+    "最大": 7.596
+  },
+  "代码": {
+    "__main__.py": "75c857e423f9fc397c37fcab813386a3b1c89a1180778c3c4838ba075f8c8221",
+    "stats.py": "ce864f4558f39ab6d650c2fe333ec2a3561cab1b3f64009ddbd2987ea68b52b0",
+    "standards.csv": "926122f34ab157dc593ed4439df3d985975054ec3f36e319c8f4f8ea82a12163",
+    "divisions.csv": "49678997a28e7ce3ba8e90c6d8332607b8ae8d0994327888eb9372eed1f68fab",
+    "figures.py": "a77dc5c8e9de1b4c6735eb0070e9fc3ac95549112357f32201a55ce377967c0a",
+    "figures.R": "fb22483109e3af146dedccababb4e75451535e69a270e2391c59988601d83a05",
+    "plotkit.R": "af20f2f56dee9b30683bd9c475a5dca5134e63970c7ab1785aa6fb4fe5760ed5"
+  },
+  "输入": {
+    "control_zones/pm_tiers.csv": "1e106d2aca432bf094d3b73b4499452bab35a87c8d789f80502129ee71248e0b",
+    "control_zones/percentile_status.csv": "6e8e39717279569d0c2098dba8a3e2ff0cf1fa04a1484a2934f2aa180fef661c",
+    "control_zones/observed_annual.csv": "13003ccb815268a592216ad72416280122d8e16c252323f7eeeda1999e50c1f7",
+    "control_zones/observed_monthly.csv": "376a8b4dd8fbedf9c8f38234b2d27c4b7fce232e936b070af1bd76fb4450a004",
+    "control_zones/rf_performance.csv": "ad2e10007725bd793de621be5c5433bfcb2a236efd372b57cb5334c5351cff06",
+    "dual_baselines/city/annual.csv": "c36b64295f27b52a2b748a36d56d6e2c2d28098771376a504242dfb0f73c9eee",
+    "dual_baselines/province/annual.csv": "9151d1232a20488da99ea57ff084c56afb255888dd4f2413827662529f46dd13"
+  },
+  "输出": {
+    "deweather_city_year.csv": "564d428de4499d3be9fa101ea716b7f76932d8166628faa1d086d9e96ebb91e7",
+    "deweather_summary.csv": "25f3ef36132dfc1ca4ce38e038c70fe8cd4c26c1345b9dc00fbdb656d5cd93f4",
+    "weather_component_monthly.csv": "1961696a221e141f7371a782eb4c813196567cad0de9ce7ca95cd3cb429fe22e",
+    "baseline_city.csv": "71e7c66dbb5e9aa75650d2c5965f7b7e722e1ca8f119a1e412e0bdddcc3a9c61",
+    "baseline_national.csv": "cde52d975ecbc079a35245d39f0005e6adeb15bc92b7cd6a5f9176f8ddafc5f7",
+    "baseline_province.csv": "4131f7c9c8454d139efb41c2131f2fa0329e23b0f30da2c1fa32535184caed5c",
+    "baseline_divisions.csv": "0c12116489f412597ccd82af2f2a5f0a2b0bdbf7bb2617e300e718e47a46a26b",
+    "baseline_yearly.csv": "8902a32a60dea9bc6cfadaa44d27da50893dba37de147bed0ea7f8b9985f2916",
+    "baseline_trends.csv": "88f1f7de3cdc9a3a00767ec5597a7809edee343115a8862821d002a9066f0091",
+    "baseline_trend_summary.csv": "6b7e081b9dfc5f0bcd20c5cd469741ca36e34e2cc6a621d1035a94eaafb766a7",
+    "o3_metrics_year.csv": "760129de9bcc780129695a6e4db14401580c227aae89d846fe47084fe30798d7",
+    "o3_metrics_city.csv": "2a6c17287d837722ab5886f775d37d822797991960cd757d859898a9571c91a8",
+    "standards_compare.csv": "efae2a803a5690a4e94b0788242ea5b681f59cb9319ec43a2bb723a2e8e98010",
+    "standards_city.csv": "ac1e8732cda4df8afd55d35f52b497972eae85ebfbafd59f0404f35ae9fcc91b",
+    "potential.csv": "c9dc52d60eaf8ed67ac53b0d6b5f560977835a5582208b85e8191f5dea7b1cb8"
+  },
+  "图": {
+    "fig2_deweather.png": "8cf1de6ef32a03cd8ed047a3afcf7ec62a3a1b5c7da55d13dc89c7ecf16d4af9",
+    "fig3_baseline_compare.png": "087a16d7eb53098009355c2a89f02eda85682ce9073f02f6172f490d0a163dae",
+    "fig4_baseline_trend.png": "57b3b0169832f6e01f25422b5b5347c8aabe8063c8448bfec12739cd176a73a4",
+    "fig5_standards.png": "da93caada9a366873e6b415326cb7a3c9324088171edef8be88e0828c009df95"
+  }
+}

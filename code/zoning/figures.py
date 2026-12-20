@@ -13,6 +13,7 @@ import pandas as pd
 
 PKG = Path(__file__).resolve().parent
 SCRIPT = PKG / "figures.R"
+PLOTKIT = PKG / "plotkit.R"
 BASEMAP = Path("basemap/china_basemap.gpkg")
 NAMES = ["fig0_workflow", "fig1_dual_baseline_scatter", "fig2_province_pm25", "fig3_pm25_tier_map",
          "fig4_synergy_map", "fig34_tier_synergy_map", "fig5_policy_map", "fig6_region_profile",
@@ -72,7 +73,7 @@ def draw(tables, stations, station_file, root, regions, pm25, years, counts, out
     params = {
         "tables": str(Path(tables).resolve()), "stations": str(station_csv.resolve()),
         "basemap": str(basemap_path(root).resolve()), "regions": str(Path(regions).resolve()),
-        "out": str(out.resolve()),
+        "out": str(out.resolve()), "plotkit": str(PLOTKIT.resolve()),
         "pm25": {k: pm25[k] for k in ("old", "transition", "final")},
         "period": f"{years[0]}—{years[-1]}",
         "counts": counts,

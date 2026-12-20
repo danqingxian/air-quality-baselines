@@ -25,7 +25,7 @@ from . import classify, figures, observed, performance, policy, regional, robust
 PKG = Path(__file__).resolve().parent
 OUT = "control_zones"
 CODE = [PKG / name for name in ("__main__.py", "observed.py", "classify.py", "policy.py", "robustness.py",
-                                "regional.py", "performance.py", "figures.py", "figures.R", "basemap.R",
+                                "regional.py", "performance.py", "figures.py", "figures.R", "plotkit.R", "basemap.R",
                                 "config.yaml", "policy_regions.csv", "regions_2026.csv")]
 OBSERVED_CODE = [PKG / "observed.py", HERE / "quality.py", HERE / "spatialBaseline.py",
                  HERE / "init.py", HERE / "city_aliases.csv", HERE / "city_groups.csv"]
