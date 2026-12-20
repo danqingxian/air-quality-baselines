@@ -1,0 +1,32 @@
+# 数据、原文 PDF 和大体积的中间结果只在本地保存
+data/*
+!data/README.md
+docs/
+核对记录/
+Matched_Data/
+analysis_results.csv
+model_importance.csv
+completed.json
+**/dual_baselines/*/daily/
+*.log
+
+# 密钥和本地配置
+.local/
+.env
+.cdsapirc
+*token*
+*credential*
+*secret*
+*.pem
+*.key
+
+# Python、R 和系统生成的文件
+__pycache__/
+*.pyc
+.Rhistory
+.RData
+.Rproj.user/
+.ipynb_checkpoints/
+Thumbs.db
+desktop.ini
+.DS_Store

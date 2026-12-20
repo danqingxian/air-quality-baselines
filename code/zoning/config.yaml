@@ -1,0 +1,17 @@
+# 重点管控区识别的参数。单位与基线表一致：CO 为 mg/m³，其余为 µg/m³。
+# 限值取 GB 3095-2026 表 1 二级；old 为 GB 3095-2012 二级年均，只用作排放档的第一条界线。
+
+years: [2023, 2024, 2025]   # 主时段，取三年平均
+min_years: 2                # 三年中至少有几年结果才分类
+
+# 有年均标准的污染物：按去气象基线分排放档，按原始基线分底子档。
+annual:
+  PM25: {old: 35, transition: 30, final: 25, daily_transition: 60, daily_final: 50, percentile: 95}
+  PM10: {old: 70, transition: 60, final: 50, daily_transition: 120, daily_final: 100, percentile: 95}
+  NO2:  {old: 40, transition: 40, final: 30, daily_transition: 80, daily_final: 50, percentile: 98}
+  SO2:  {old: 60, transition: 60, final: 20, daily_transition: 150, daily_final: 50, percentile: 98}
+
+# 只有短期标准的污染物：按 HJ 663 的评价百分位判断达标。
+percentile:
+  O3: {limit: 160, percentile: 90}
+  CO: {limit: 4, percentile: 95}
